@@ -27,10 +27,10 @@ export const auth = {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
-  register: (email, password, name) =>
+  register: (email, password, name, inviteCode) =>
     request("/api/auth/register", {
       method: "POST",
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({ email, password, name, inviteCode }),
     }),
   me: () => request("/api/auth/me"),
 };
