@@ -60,6 +60,7 @@ function AuthScreen({ onAuthed }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -78,7 +79,7 @@ function AuthScreen({ onAuthed }) {
           setLoading(false);
           return;
         }
-        const r = await auth.register(email, password, name);
+        const r = await auth.register(email, password, name, inviteCode);
         setToken(r.token);
         onAuthed(r.user);
       }
@@ -97,15 +98,26 @@ function AuthScreen({ onAuthed }) {
         {error && <div className="auth-error">{error}</div>}
         <form onSubmit={submit}>
           {mode === "register" && (
-            <div className="form-row">
-              <label>이름</label>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                autoComplete="name"
-                required={mode === "register"}
-              />
-            </div>
+            <>
+              <div className="form-row">
+                <label>가입코드</label>
+                <input
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                  placeholder="가입코드를 입력하세요"
+                  required={mode === "register"}
+                />
+              </div>
+              <div className="form-row">
+                <label>이름</label>
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  autoComplete="name"
+                  required={mode === "register"}
+                />
+              </div>
+            </>
           )}
           <div className="form-row">
             <label>이메일</label>
