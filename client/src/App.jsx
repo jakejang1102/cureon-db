@@ -459,7 +459,7 @@ function TaskModal({
   };
 
   const deleteTask = async () => {
-    if (!confirm("이 업무를 삭제할까요? 이력도 함께 삭제됩니다.")) return;
+    if (!confirm("이 업무와 관련된 모든 이력을 전체 삭제할까요?\n\n삭제된 데이터는 복구할 수 없습니다.")) return;
     setBusy(true);
     try { await tasksApi.remove(task.id); onDeleted(); } catch (e) { alert(e.message); } finally { setBusy(false); }
   };
