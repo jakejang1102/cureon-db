@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import path from "path";
 import { fileURLToPath } from "url";
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { PrismaClient } from "@prisma/client";
@@ -240,33 +241,39 @@ app.post("/api/auth/register", async (req, res) => {
     return res.status(403).json({ error: "가입코드가 올바르지 않습니다." });
   if (!email || !password || !name)
     return res.status(400).json({ error: "이메일, 비밀번호, 이름을 입력하세요." });
-  const exists = await prisma.user.findUnique({ where: { email: String(email) } });
-  if (exists) return res.status(409).json({ error: "이미 등록된 이메일입니다." });
-  const passwordHash = await bcrypt.hash(String(password), 10);
-  const user = await prisma.user.create({
-    data: {
-      email: String(email).trim().toLowerCase(),
-      passwordHash,
-      name: String(name).trim(),
-    },
-  });
-  const token = jwt.sign({ sub: user.id, email: user.email }, JWT_SECRET, {
-    expiresIn: "7d",
-  });
-  res.json({
-    token,
-    user: { id: user.id, email: user.email, name: user.name },
-  });
+  try {
+    const exists = await prisma.user.findUnique({ where: { email: String(email) } });
+    if (exists) return res.status(409).json({ error: "이미 등록된 이메일입니다." });
+    const passwordHash = await bcrypt.hash(String(password), 10);
+    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanName = String(name).trim();
+    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 25);
+    // raw SQL로 생성 — Prisma schema 필드명 불일치 우회
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO "User" ("id","email","password","name","createdAt") VALUES ($1,$2,$3,$4,NOW())`,
+      id, cleanEmail, passwordHash, cleanName
+    );
+    const token = jwt.sign({ sub: id, email: cleanEmail }, JWT_SECRET, {
+      expiresIn: "7d",
+    });
+    res.json({ token, user: { id, email: cleanEmail, name: cleanName } });
+  } catch (err) {
+    console.error("register error:", err);
+    res.status(500).json({ error: "회원가입 처리 중 오류가 발생했습니다." });
+  }
 });
 
 app.post("/api/auth/login", async (req, res) => {
   const { email, password } = req.body || {};
   if (!email || !password)
     return res.status(400).json({ error: "이메일과 비밀번호를 입력하세요." });
-  const user = await prisma.user.findUnique({
-    where: { email: String(email).trim().toLowerCase() },
-  });
-  if (!user || !(await bcrypt.compare(String(password), user.passwordHash)))
+  // raw SQL로 조회 — Prisma schema 필드명 불일치 우회
+  const rows = await prisma.$queryRawUnsafe(
+    `SELECT "id","email","password","name" FROM "User" WHERE "email" = $1 LIMIT 1`,
+    String(email).trim().toLowerCase()
+  );
+  const user = rows[0];
+  if (!user || !(await bcrypt.compare(String(password), user.password)))
     return res.status(401).json({ error: "이메일 또는 비밀번호가 올바르지 않습니다." });
   const token = jwt.sign({ sub: user.id, email: user.email }, JWT_SECRET, {
     expiresIn: "7d",
