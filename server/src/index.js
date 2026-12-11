@@ -463,6 +463,9 @@ app.delete("/api/tasks/:id", authMiddleware, async (req, res) => {
       );
     }
 
+    // 관련 이력·로그 먼저 삭제 후 업무 삭제
+    await prisma.taskHistory.deleteMany({ where: { taskId: req.params.id } });
+    await prisma.taskLog.deleteMany({ where: { taskId: req.params.id } });
     await prisma.task.delete({ where: { id: req.params.id } });
     res.status(204).send();
   } catch {
