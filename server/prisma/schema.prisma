@@ -1,17 +1,20 @@
 generator client {
   provider = "prisma-client-js"
 }
+
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  passwordHash String
-  name         String
-  createdAt    DateTime @default(now())
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  name      String
+  createdAt DateTime @default(now())
 }
+
 model Task {
   id           String    @id @default(cuid())
   title        String
@@ -22,6 +25,7 @@ model Task {
   region       String    @default("")
   status       String
   progress     Int       @default(0)
+  projectCode  String    @default("")
   managerName  String    @default("")
   managerPhone String    @default("")
   managerEmail String    @default("")
@@ -30,24 +34,27 @@ model Task {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   logs         TaskLog[]
-}
-model TaskLog {
-  id      Int    @id @default(autoincrement())
-  taskId  String
-  task    Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  content String
-  date    String
-  author  String
+  histories    TaskHistory[]
 }
 
-// ── 신규: 일정 수정 이력 자동 추적 ──
-model TaskHistory {
-  id        Int      @id @default(autoincrement())
+model TaskLog {
+  id        String   @id @default(cuid())
+  content   String
+  author    String
+  date      String
   taskId    String
-  action    String   // "create" | "update" | "delete"
-  field     String   // 변경된 필드명 (create/delete 시 "all")
-  oldValue  String   @default("")
-  newValue  String   @default("")
-  userName  String   // 변경한 사용자 이름
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model TaskHistory {
+  id        String   @id @default(cuid())
+  field     String
+  oldValue  String
+  newValue  String
+  changedBy String
+  date      String
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
 }
