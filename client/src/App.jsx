@@ -108,7 +108,7 @@ function AuthScreen({ onAuthed }) {
   return (
     <div className="auth-wrap">
       <div className="auth-card">
-        <h1>CUREON 수행관리</h1>
+        <h1>CUREON 사업관리</h1>
         <p>{mode === "login" ? "계정으로 로그인하세요." : "새 계정을 만듭니다."}</p>
         {error && <div className="auth-error">{error}</div>}
         <form onSubmit={submit}>
@@ -1114,7 +1114,7 @@ export default function App() {
       <div className="app">
         <div className="header">
           <div>
-            <h1>{calendarOnly ? "달력" : "CUREON 수행관리"}</h1>
+            <h1>{calendarOnly ? "달력" : "CUREON 사업관리"}</h1>
             <div className="header-sub">
               {calendarOnly ? "새 창에서 연 달력 화면입니다." : "일정 · 업무 · 이력"}
             </div>
