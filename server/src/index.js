@@ -2,7 +2,6 @@ import express from "express";
 import cors from "cors";
 import path from "path";
 import { fileURLToPath } from "url";
-import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { PrismaClient } from "@prisma/client";
@@ -44,25 +43,59 @@ const FIELD_LABELS = {
   teamMembers: "담당자 목록",
 };
 
-const CATEGORY_LABELS = {
-  sales: "영업", proposal: "제안", estimate: "견적",
-  meeting: "회의", execution: "수행",
-  project: "제안", dev: "견적", plan: "회의",
+// ── 신규: 변경 감지 + 이력 저장 함수 ──
+async function recordChanges(taskId, oldData, newData, userName) {
+  const tracked = Object.keys(FIELD_LABELS);
+  const changes = [];
+  for (const field of tracked) {
+    const ov = String(oldData[field] ?? "");
+    const nv = String(newData[field] ?? oldData[field] ?? "");
+    if (newData[field] !== undefined && ov !== nv) {
+      changes.push({
+        taskId,
+        action: "update",
+        field,
+        oldValue: ov,
+        newValue: nv,
+        userName,
+      });
+    }
+  }
+  if (changes.length > 0) {
+    await prisma.taskHistory.createMany({ data: changes });
+  }
+  return changes;
+}
+
+// ── 이메일 알림 헬퍼 ──
+const STATUS_LABELS = {
+  not_started: "미착수",
+  in_progress: "진행중",
+  delayed: "지연",
+  completed: "완료",
 };
 
-const STATUS_LABELS = {
-  not_started: "미착수", in_progress: "진행중",
-  done: "완료", hold: "보류",
+const CATEGORY_LABELS = {
+  sales: "영업",
+  proposal: "제안",
+  estimate: "견적",
+  meeting: "회의",
+  execution: "수행",
+  /* 기존 키 호환 */
+  project: "제안",
+  dev: "견적",
+  plan: "회의",
 };
 
 // ── 공통 이메일 레이아웃 ──
-function emailWrap(title, bodyHtml, accentColor = "#0ea5e9") {
+function emailWrap(title, bodyHtml, accentColor = "#1d4ed8") {
   return `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
 <body style="margin:0;padding:0;background:#f1f5f9;font-family:'Apple SD Gothic Neo','Malgun Gothic',sans-serif;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:32px 16px;">
     <tr><td align="center">
       <table width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
+        <!-- Header -->
         <tr><td style="background:${accentColor};padding:24px 32px;">
           <table width="100%" cellpadding="0" cellspacing="0">
             <tr>
@@ -71,9 +104,11 @@ function emailWrap(title, bodyHtml, accentColor = "#0ea5e9") {
             </tr>
           </table>
         </td></tr>
+        <!-- Body -->
         <tr><td style="padding:28px 32px 32px;">
           ${bodyHtml}
         </td></tr>
+        <!-- Footer -->
         <tr><td style="padding:16px 32px;border-top:1px solid #e2e8f0;">
           <p style="margin:0;color:#94a3b8;font-size:12px;text-align:center;">CUREON 수행관리</p>
         </td></tr>
@@ -119,10 +154,6 @@ function buildChangeHtml(taskTitle, changes, userName) {
         oldVal = STATUS_LABELS[c.oldValue] || c.oldValue || "-";
         newVal = STATUS_LABELS[c.newValue] || c.newValue || "-";
       }
-      if (c.field === "category") {
-        oldVal = CATEGORY_LABELS[c.oldValue] || c.oldValue || "-";
-        newVal = CATEGORY_LABELS[c.newValue] || c.newValue || "-";
-      }
       if (c.field === "progress") {
         oldVal = c.oldValue + "%";
         newVal = c.newValue + "%";
@@ -135,40 +166,17 @@ function buildChangeHtml(taskTitle, changes, userName) {
     })
     .join("");
   return emailWrap("업무 수정", `
-    <p style="margin:0 0 6px;color:#64748b;font-size:13px;">수정자: <strong style="color:#1e293b;">${userName}</strong></p>
-    <h2 style="margin:0 0 18px;font-size:17px;color:#0f172a;">${taskTitle}</h2>
-    <table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
-      <tr style="background:#f1f5f9;">
-        <th style="padding:10px 14px;text-align:left;font-size:12px;color:#64748b;">항목</th>
-        <th style="padding:10px 14px;text-align:left;font-size:12px;color:#64748b;">이전</th>
-        <th style="padding:10px 14px;text-align:left;font-size:12px;color:#64748b;">변경</th>
+    <p style="margin:0 0 20px;color:#374151;font-size:15px;line-height:1.6;">
+      <strong style="color:#111827;">${userName}</strong>님이 <strong style="color:#1d4ed8;">${taskTitle}</strong> 업무를 수정했습니다.
+    </p>
+    <table style="width:100%;border-collapse:collapse;border-radius:8px;overflow:hidden;">
+      <tr style="background:#e2e8f0;">
+        <td style="padding:8px 14px;font-size:12px;font-weight:700;color:#475569;">항목</td>
+        <td style="padding:8px 14px;font-size:12px;font-weight:700;color:#475569;">변경 전</td>
+        <td style="padding:8px 14px;font-size:12px;font-weight:700;color:#475569;">변경 후</td>
       </tr>
       ${rows}
-    </table>`);
-}
-
-// ── 변경 감지 + 이력 저장 함수 ──
-async function recordChanges(taskId, oldData, newData, userName) {
-  const tracked = Object.keys(FIELD_LABELS);
-  const changes = [];
-  for (const field of tracked) {
-    const ov = String(oldData[field] ?? "");
-    const nv = String(newData[field] ?? oldData[field] ?? "");
-    if (newData[field] !== undefined && ov !== nv) {
-      changes.push({
-        taskId,
-        action: "update",
-        field,
-        oldValue: ov,
-        newValue: nv,
-        userName,
-      });
-    }
-  }
-  if (changes.length > 0) {
-    await prisma.taskHistory.createMany({ data: changes });
-  }
-  return changes;
+    </table>`, "#1d4ed8");
 }
 
 function authMiddleware(req, res, next) {
@@ -206,6 +214,7 @@ function taskToClient(t) {
   return {
     id: t.id,
     title: t.title,
+    projectCode: t.projectCode || "",
     category: t.category,
     startDate: t.startDate,
     endDate: t.endDate,
@@ -241,39 +250,33 @@ app.post("/api/auth/register", async (req, res) => {
     return res.status(403).json({ error: "가입코드가 올바르지 않습니다." });
   if (!email || !password || !name)
     return res.status(400).json({ error: "이메일, 비밀번호, 이름을 입력하세요." });
-  try {
-    const exists = await prisma.user.findUnique({ where: { email: String(email) } });
-    if (exists) return res.status(409).json({ error: "이미 등록된 이메일입니다." });
-    const passwordHash = await bcrypt.hash(String(password), 10);
-    const cleanEmail = String(email).trim().toLowerCase();
-    const cleanName = String(name).trim();
-    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 25);
-    // raw SQL로 생성 — Prisma schema 필드명 불일치 우회
-    await prisma.$executeRawUnsafe(
-      `INSERT INTO "User" ("id","email","password","name","createdAt") VALUES ($1,$2,$3,$4,NOW())`,
-      id, cleanEmail, passwordHash, cleanName
-    );
-    const token = jwt.sign({ sub: id, email: cleanEmail }, JWT_SECRET, {
-      expiresIn: "7d",
-    });
-    res.json({ token, user: { id, email: cleanEmail, name: cleanName } });
-  } catch (err) {
-    console.error("register error:", err);
-    res.status(500).json({ error: "회원가입 처리 중 오류가 발생했습니다." });
-  }
+  const exists = await prisma.user.findUnique({ where: { email: String(email) } });
+  if (exists) return res.status(409).json({ error: "이미 등록된 이메일입니다." });
+  const passwordHash = await bcrypt.hash(String(password), 10);
+  const user = await prisma.user.create({
+    data: {
+      email: String(email).trim().toLowerCase(),
+      passwordHash,
+      name: String(name).trim(),
+    },
+  });
+  const token = jwt.sign({ sub: user.id, email: user.email }, JWT_SECRET, {
+    expiresIn: "7d",
+  });
+  res.json({
+    token,
+    user: { id: user.id, email: user.email, name: user.name },
+  });
 });
 
 app.post("/api/auth/login", async (req, res) => {
   const { email, password } = req.body || {};
   if (!email || !password)
     return res.status(400).json({ error: "이메일과 비밀번호를 입력하세요." });
-  // raw SQL로 조회 — Prisma schema 필드명 불일치 우회
-  const rows = await prisma.$queryRawUnsafe(
-    `SELECT "id","email","password","name" FROM "User" WHERE "email" = $1 LIMIT 1`,
-    String(email).trim().toLowerCase()
-  );
-  const user = rows[0];
-  if (!user || !(await bcrypt.compare(String(password), user.password)))
+  const user = await prisma.user.findUnique({
+    where: { email: String(email).trim().toLowerCase() },
+  });
+  if (!user || !(await bcrypt.compare(String(password), user.passwordHash)))
     return res.status(401).json({ error: "이메일 또는 비밀번호가 올바르지 않습니다." });
   const token = jwt.sign({ sub: user.id, email: user.email }, JWT_SECRET, {
     expiresIn: "7d",
@@ -297,11 +300,24 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
 // TASKS
 // ────────────────────────────────
 
+// projectCode는 Prisma 스키마 외 필드 → raw SQL로 보충
+async function attachProjectCodes(tasks) {
+  if (!tasks.length) return tasks;
+  const ids = tasks.map((t) => t.id);
+  const codes = await prisma.$queryRawUnsafe(
+    `SELECT "id", "projectCode" FROM "Task" WHERE "id" = ANY($1::text[])`, ids
+  );
+  const map = Object.fromEntries(codes.map((r) => [r.id, r.projectCode || ""]));
+  for (const t of tasks) t.projectCode = map[t.id] || "";
+  return tasks;
+}
+
 app.get("/api/tasks", authMiddleware, async (req, res) => {
   const rows = await prisma.task.findMany({
     orderBy: { startDate: "asc" },
     include: { logs: { orderBy: { id: "asc" } } },
   });
+  await attachProjectCodes(rows);
   res.json(rows.map(taskToClient));
 });
 
@@ -311,6 +327,7 @@ app.get("/api/tasks/:id", authMiddleware, async (req, res) => {
     include: { logs: { orderBy: { id: "asc" } } },
   });
   if (!t) return res.status(404).json({ error: "업무를 찾을 수 없습니다." });
+  await attachProjectCodes([t]);
   res.json(taskToClient(t));
 });
 
@@ -343,6 +360,11 @@ app.post("/api/tasks", authMiddleware, async (req, res) => {
     },
     include: { logs: true },
   });
+  // projectCode는 Prisma 스키마 외 필드이므로 raw SQL로 저장
+  if (b.projectCode) {
+    await prisma.$executeRawUnsafe(`UPDATE "Task" SET "projectCode" = $1 WHERE "id" = $2`, String(b.projectCode), row.id);
+    row.projectCode = String(b.projectCode);
+  }
 
   // ── 신규: 생성 이력 기록 ──
   const userName = await getUserName(req);
@@ -357,19 +379,20 @@ app.post("/api/tasks", authMiddleware, async (req, res) => {
     },
   });
 
-  // ── 이메일 알림: 새 업무 등록 ──
+  // ── 이메일 알림: 새 업무 생성 ──
   notifyAllUsers(
     `[새 업무] ${row.title}`,
     emailWrap("새 업무 등록", `
-      <p style="margin:0 0 6px;color:#64748b;font-size:13px;">등록자: <strong style="color:#1e293b;">${userName}</strong></p>
-      <h2 style="margin:0 0 18px;font-size:17px;color:#0f172a;">${row.title}</h2>
-      <table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
+      <p style="margin:0 0 20px;color:#374151;font-size:15px;line-height:1.6;">
+        <strong style="color:#111827;">${userName}</strong>님이 새 업무를 등록했습니다.
+      </p>
+      <table style="width:100%;border-collapse:collapse;border-radius:8px;overflow:hidden;">
+        ${infoRow("제목", row.title)}
         ${infoRow("구분", CATEGORY_LABELS[row.category] || row.category)}
         ${infoRow("기간", row.startDate + " ~ " + row.endDate)}
-        ${infoRow("관계처", row.partner || "-")}
         ${infoRow("지역", row.region || "-")}
         ${infoRow("상태", STATUS_LABELS[row.status] || row.status)}
-      </table>`),
+      </table>`, "#059669"),
     req.user.email
   );
 
@@ -394,6 +417,10 @@ app.put("/api/tasks/:id", authMiddleware, async (req, res) => {
   const mgr = b.manager;
   const team = b.team;
 
+  // projectCode는 Prisma 외 필드 — raw SQL로 별도 처리
+  if (b.projectCode != null) {
+    await prisma.$executeRawUnsafe(`UPDATE "Task" SET "projectCode" = $1 WHERE "id" = $2`, String(b.projectCode), req.params.id);
+  }
   const updateData = {
     ...(b.title != null && { title: String(b.title) }),
     ...(b.category != null && { category: String(b.category) }),
@@ -453,19 +480,17 @@ app.delete("/api/tasks/:id", authMiddleware, async (req, res) => {
           userName,
         },
       });
-    }
 
-    // ── 이메일 알림: 업무 삭제 ──
-    if (existing) {
+      // ── 이메일 알림: 업무 삭제 ──
       notifyAllUsers(
         `[업무 삭제] ${existing.title}`,
         emailWrap("업무 삭제", `
-          <p style="margin:0 0 6px;color:#64748b;font-size:13px;">삭제자: <strong style="color:#1e293b;">${userName}</strong></p>
-          <h2 style="margin:0 0 18px;font-size:17px;color:#ef4444;text-decoration:line-through;">${existing.title}</h2>
-          <table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
-            ${infoRow("구분", CATEGORY_LABELS[existing.category] || existing.category)}
-            ${infoRow("기간", existing.startDate + " ~ " + existing.endDate)}
-          </table>`, "#ef4444"),
+          <p style="margin:0;color:#374151;font-size:15px;line-height:1.6;">
+            <strong style="color:#111827;">${userName}</strong>님이 아래 업무를 삭제했습니다.
+          </p>
+          <div style="margin:20px 0;padding:16px 20px;background:#fef2f2;border-left:4px solid #ef4444;border-radius:6px;">
+            <p style="margin:0;color:#991b1b;font-size:15px;font-weight:600;">${existing.title}</p>
+          </div>`, "#dc2626"),
         req.user.email
       );
     }
