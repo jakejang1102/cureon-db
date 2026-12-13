@@ -4,15 +4,19 @@ import { auth, tasksApi, getToken, setToken } from "./api.js";
 /** 구분별 라벨 + 표시 색 (범례·월간 제목·카드 테두리) */
 const CATEGORY_PALETTE = {
   sales: { label: "영업", fg: "#c2410c", bg: "#fff7ed", border: "#fdba74" },
-  project: { label: "과제", fg: "#1d4ed8", bg: "#eff6ff", border: "#93c5fd" },
-  dev: { label: "개발", fg: "#15803d", bg: "#f0fdf4", border: "#86efac" },
-  plan: { label: "기획", fg: "#b45309", bg: "#fffbeb", border: "#fcd34d" },
-  meeting: { label: "회의", fg: "#6d28d9", bg: "#f5f3ff", border: "#c4b5fd" },
+  proposal: { label: "제안", fg: "#1d4ed8", bg: "#eff6ff", border: "#93c5fd" },
+  estimate: { label: "견적", fg: "#15803d", bg: "#f0fdf4", border: "#86efac" },
+  meeting: { label: "회의", fg: "#b45309", bg: "#fffbeb", border: "#fcd34d" },
+  execution: { label: "수행", fg: "#6d28d9", bg: "#f5f3ff", border: "#c4b5fd" },
 };
 
+/* 기존 DB 카테고리 키 호환 매핑 */
+const CATEGORY_MIGRATE = { project: "proposal", dev: "estimate", plan: "meeting" };
+
 function catStyle(category) {
+  const key = CATEGORY_MIGRATE[category] || category;
   return (
-    CATEGORY_PALETTE[category] || {
+    CATEGORY_PALETTE[key] || {
       label: category || "-",
       fg: "#52525b",
       bg: "#f4f4f5",
@@ -57,10 +61,11 @@ const MONTHS_KR = [
 
 function AuthScreen({ onAuthed }) {
   const [mode, setMode] = useState("login");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => localStorage.getItem("savedEmail") || "");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [inviteCode, setInviteCode] = useState("");
+  const [rememberEmail, setRememberEmail] = useState(() => !!localStorage.getItem("savedEmail"));
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -70,10 +75,20 @@ function AuthScreen({ onAuthed }) {
     setLoading(true);
     try {
       if (mode === "login") {
+        if (rememberEmail) {
+          localStorage.setItem("savedEmail", email);
+        } else {
+          localStorage.removeItem("savedEmail");
+        }
         const r = await auth.login(email, password);
         setToken(r.token);
         onAuthed(r.user);
       } else {
+        if (!inviteCode.trim()) {
+          setError("가입코드를 입력하세요.");
+          setLoading(false);
+          return;
+        }
         if (!name.trim()) {
           setError("이름을 입력하세요.");
           setLoading(false);
@@ -93,31 +108,31 @@ function AuthScreen({ onAuthed }) {
   return (
     <div className="auth-wrap">
       <div className="auth-card">
-        <h1>수행관리</h1>
+        <h1>CUREON 수행관리</h1>
         <p>{mode === "login" ? "계정으로 로그인하세요." : "새 계정을 만듭니다."}</p>
         {error && <div className="auth-error">{error}</div>}
         <form onSubmit={submit}>
           {mode === "register" && (
-            <>
-              <div className="form-row">
-                <label>가입코드</label>
-                <input
-                  value={inviteCode}
-                  onChange={(e) => setInviteCode(e.target.value)}
-                  placeholder="가입코드를 입력하세요"
-                  required={mode === "register"}
-                />
-              </div>
-              <div className="form-row">
-                <label>이름</label>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  autoComplete="name"
-                  required={mode === "register"}
-                />
-              </div>
-            </>
+            <div className="form-row">
+              <label>가입코드</label>
+              <input
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value)}
+                placeholder="관리자에게 받은 코드를 입력하세요"
+                required={mode === "register"}
+              />
+            </div>
+          )}
+          {mode === "register" && (
+            <div className="form-row">
+              <label>이름</label>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                autoComplete="name"
+                required={mode === "register"}
+              />
+            </div>
           )}
           <div className="form-row">
             <label>이메일</label>
@@ -140,6 +155,20 @@ function AuthScreen({ onAuthed }) {
               minLength={6}
             />
           </div>
+          {mode === "login" && (
+            <div className="form-row" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                id="rememberEmail"
+                checked={rememberEmail}
+                onChange={(e) => setRememberEmail(e.target.checked)}
+                style={{ width: "auto", margin: 0 }}
+              />
+              <label htmlFor="rememberEmail" style={{ fontSize: "0.9rem", color: "#666", cursor: "pointer", marginBottom: 0 }}>
+                아이디 기억
+              </label>
+            </div>
+          )}
           <div className="form-actions">
             <button type="submit" className="btn" disabled={loading}>
               {loading ? "처리 중…" : mode === "login" ? "로그인" : "가입"}
@@ -169,10 +198,16 @@ function AuthScreen({ onAuthed }) {
 }
 
 function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onSave }) {
+  /* 기존 카테고리 키 → 새 키 매핑 (DB 호환) */
+  const migrateCat = (c) => {
+    const map = { project: "proposal", dev: "estimate", plan: "meeting" };
+    return map[c] || c;
+  };
+
   const [form, setForm] = useState(() => {
     if (!initial) {
       return {
-        title: "", category: "sales",
+        title: "", projectCode: "", category: "sales",
         startDate: selectedDate, endDate: selectedDate,
         partner: "", region: "", status: "not_started", progress: 0,
         managerName: "", managerPhone: "", managerEmail: "",
@@ -183,7 +218,8 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
     const t = initial.team || {};
     return {
       title: initial.title || "",
-      category: initial.category || "sales",
+      projectCode: initial.projectCode || "",
+      category: migrateCat(initial.category || "sales"),
       startDate: initial.startDate || selectedDate,
       endDate: initial.endDate || selectedDate,
       partner: initial.partner || "",
@@ -207,16 +243,25 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
     if (!logDraft.trim()) return;
     setPendingLogs((prev) => [
       ...prev,
-      { id: `tmp-${Date.now()}`, content: logDraft.trim(), author: currentUser?.name || "-", date: todayStr() },
+      {
+        id: `tmp-${Date.now()}`,
+        content: logDraft.trim(),
+        author: currentUser?.name || "-",
+        date: todayStr(),
+      },
     ]);
     setLogDraft("");
   };
-  const removeLog = (logId) => setPendingLogs((prev) => prev.filter((l) => l.id !== logId));
+
+  const removeLog = (logId) => {
+    setPendingLogs((prev) => prev.filter((l) => l.id !== logId));
+  };
 
   const handleSave = () => {
     if (!form.title.trim()) return;
     const body = {
       title: form.title.trim(),
+      projectCode: form.projectCode.trim(),
       category: form.category,
       startDate: form.startDate,
       endDate: form.endDate,
@@ -240,11 +285,12 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
     onSave(body);
   };
 
+  /* ── 공통 인라인 스타일 ── */
   const S = {
     label: { fontSize: "0.76rem", fontWeight: 600, color: "#475569", marginBottom: 2 },
     input: { fontSize: "0.82rem", padding: "6px 9px" },
     row: { marginBottom: 9 },
-    sectionTitle: { fontSize: "0.76rem", fontWeight: 700, color: "#0ea5e9", margin: "12px 0 7px", paddingBottom: 4, borderBottom: "1px solid #bae6fd" },
+    sectionTitle: { fontSize: "0.76rem", fontWeight: 700, color: "#3b82f6", margin: "12px 0 7px", paddingBottom: 4, borderBottom: "1px solid #dbeafe" },
   };
 
   return (
@@ -271,6 +317,17 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
             <div className="form-row" style={S.row}>
               <label style={S.label}>제목 *</label>
               <input value={form.title} onChange={(e) => upd("title", e.target.value)} placeholder="업무 제목" style={S.input} />
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
+              <div className="form-row" style={S.row}>
+                <label style={S.label}>프로젝트 코드</label>
+                <input value={form.projectCode} onChange={(e) => upd("projectCode", e.target.value)} placeholder="예: UZ-2026-012" style={S.input} />
+              </div>
+              <div className="form-row" style={S.row}>
+                <label style={S.label}>진척률 (%)</label>
+                <input type="number" min={0} max={100} value={form.progress} onChange={(e) => upd("progress", e.target.value)} style={S.input} />
+              </div>
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
@@ -308,11 +365,6 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
               </div>
             </div>
 
-            <div className="form-row" style={S.row}>
-              <label style={S.label}>진척률 (%)</label>
-              <input type="number" min={0} max={100} value={form.progress} onChange={(e) => upd("progress", e.target.value)} style={S.input} />
-            </div>
-
             <div style={S.sectionTitle}>담당자</div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
               <div className="form-row" style={S.row}>
@@ -348,6 +400,7 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
               📝 이력 <span style={{ fontWeight: 400, color: "#94a3b8", fontSize: "0.7rem", marginLeft: 6 }}>선택사항</span>
             </div>
 
+            {/* 이력 목록 — 여기만 스크롤 */}
             <div style={{ flex: 1, overflowY: "auto", minHeight: 0, paddingRight: 4 }}>
               {pendingLogs.length === 0 && (
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "32px 16px", color: "#94a3b8", fontSize: "0.8rem", textAlign: "center" }}>
@@ -355,8 +408,15 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
                   등록된 이력이 없습니다.<br />아래에서 이력을 추가하거나,<br />나중에 추가할 수 있습니다.
                 </div>
               )}
-              {pendingLogs.map((log) => (
-                <div key={log.id} style={{ padding: "9px 11px", background: "#fff", borderRadius: 7, border: "1px solid #e2e8f0", marginBottom: 7, fontSize: "0.8rem", lineHeight: 1.4 }}>
+              {pendingLogs.map((log, i) => (
+                <div
+                  key={log.id}
+                  style={{
+                    padding: "9px 11px", background: "#fff", borderRadius: 7,
+                    border: "1px solid #e2e8f0", marginBottom: 7,
+                    fontSize: "0.8rem", lineHeight: 1.4,
+                  }}
+                >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
                     <span style={{ fontWeight: 600, color: "#1e293b", fontSize: "0.75rem" }}>{log.author}</span>
                     <span style={{ fontSize: "0.7rem", color: "#94a3b8" }}>{fmtDate(log.date)}</span>
@@ -364,13 +424,23 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
                   <div style={{ color: "#334155" }}>
                     {log.content}
                     {log.id.startsWith("tmp-") && (
-                      <button type="button" onClick={() => removeLog(log.id)} style={{ float: "right", border: "none", background: "none", color: "#ef4444", fontSize: "0.7rem", cursor: "pointer", padding: "2px 5px", borderRadius: 4, marginLeft: 6 }}>×</button>
+                      <button
+                        type="button"
+                        onClick={() => removeLog(log.id)}
+                        style={{
+                          float: "right", border: "none", background: "none", color: "#ef4444",
+                          fontSize: "0.7rem", cursor: "pointer", padding: "2px 5px", borderRadius: 4, marginLeft: 6,
+                        }}
+                      >
+                        ×
+                      </button>
                     )}
                   </div>
                 </div>
               ))}
             </div>
 
+            {/* 이력 입력 — 하단 고정 */}
             <div style={{ background: "#fff", border: "1px solid #d1d5db", borderRadius: 8, padding: 9, flexShrink: 0, marginTop: 10 }}>
               <textarea
                 placeholder="이력 내용을 입력하세요..."
@@ -381,7 +451,17 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
               />
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6, paddingTop: 6, borderTop: "1px solid #f1f5f9" }}>
                 <span style={{ fontSize: "0.72rem", color: "#94a3b8" }}>작성자: <strong>{currentUser?.name ?? "-"}</strong></span>
-                <button type="button" onClick={addLog} style={{ padding: "4px 12px", border: "none", borderRadius: 5, background: "#0ea5e9", color: "#fff", fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}>+ 추가</button>
+                <button
+                  type="button"
+                  onClick={addLog}
+                  style={{
+                    padding: "4px 12px", border: "none", borderRadius: 5,
+                    background: "#3b82f6", color: "#fff", fontSize: "0.75rem",
+                    fontWeight: 600, cursor: "pointer",
+                  }}
+                >
+                  + 추가
+                </button>
               </div>
             </div>
           </div>
@@ -390,7 +470,7 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
         {/* ── 하단 버튼 ── */}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, padding: "12px 24px", borderTop: "1px solid #e5e7eb", background: "#f8fafc", flexShrink: 0 }}>
           <button type="button" className="btn" onClick={onClose}>취소</button>
-          <button type="button" className="btn" onClick={handleSave} style={{ background: "#0ea5e9", color: "#fff", borderColor: "#0ea5e9" }}>저장</button>
+          <button type="button" className="btn" onClick={handleSave} style={{ background: "#2563eb", color: "#fff", borderColor: "#2563eb" }}>저장</button>
         </div>
       </div>
     </div>
@@ -434,57 +514,97 @@ function TaskModal({
     if (!logContent.trim() || !currentUser?.name) return;
     setBusy(true);
     try {
-      await tasksApi.addLog(task.id, { content: logContent.trim(), author: currentUser.name, date: todayStr() });
+      await tasksApi.addLog(task.id, {
+        content: logContent.trim(),
+        author: currentUser.name,
+        date: todayStr(),
+      });
       setLogContent("");
       await refresh();
-    } catch (e) { alert(e.message); } finally { setBusy(false); }
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const startEditLog = (log) => { setEditingLog(log.id); setEditDraft({ content: log.content, author: log.author, date: log.date }); };
+  const startEditLog = (log) => {
+    setEditingLog(log.id);
+    setEditDraft({
+      content: log.content,
+      author: log.author,
+      date: log.date,
+    });
+  };
 
   const saveEditLog = async () => {
     if (!editingLog) return;
     setBusy(true);
     try {
-      await tasksApi.updateLog(task.id, editingLog, { content: editDraft.content, author: editDraft.author, date: editDraft.date });
+      await tasksApi.updateLog(task.id, editingLog, {
+        content: editDraft.content,
+        author: editDraft.author,
+        date: editDraft.date,
+      });
       setEditingLog(null);
       await refresh();
-    } catch (e) { alert(e.message); } finally { setBusy(false); }
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const deleteLog = async (logId) => {
     if (!confirm("이 이력을 삭제할까요?")) return;
     setBusy(true);
-    try { await tasksApi.removeLog(task.id, logId); await refresh(); } catch (e) { alert(e.message); } finally { setBusy(false); }
+    try {
+      await tasksApi.removeLog(task.id, logId);
+      await refresh();
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const deleteTask = async () => {
     if (!confirm("이 업무와 관련된 모든 이력을 전체 삭제할까요?\n\n삭제된 데이터는 복구할 수 없습니다.")) return;
     setBusy(true);
-    try { await tasksApi.remove(task.id); onDeleted(); } catch (e) { alert(e.message); } finally { setBusy(false); }
+    try {
+      await tasksApi.remove(task.id);
+      onDeleted();
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const saveProgress = async () => {
     const next = Math.max(0, Math.min(100, Number(progressDraft) || 0));
     setBusy(true);
-    try { await tasksApi.update(task.id, { progress: next }); setProgressDraft(next); await refresh(); } catch (e) { alert(e.message); } finally { setBusy(false); }
+    try {
+      await tasksApi.update(task.id, { progress: next });
+      setProgressDraft(next);
+      await refresh();
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setBusy(false);
+    }
   };
-
-  /* ── 인라인 스타일 ── */
-  const fieldLabel = { fontSize: "0.7rem", color: "#64748b", fontWeight: 600, marginBottom: 1 };
-  const fieldValue = { fontSize: "0.82rem", color: "#1e293b" };
-  const sectionTitle = { fontSize: "0.76rem", fontWeight: 700, color: "#0ea5e9", margin: "14px 0 7px", paddingBottom: 4, borderBottom: "1px solid #bae6fd" };
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      {/* 순수 인라인 스타일 — .modal 클래스 사용 안 함 */}
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
           position: "relative", background: "#fff", borderRadius: 14,
           width: 860, maxWidth: "95vw", maxHeight: "85vh",
           display: "flex", flexDirection: "column",
-          boxShadow: "0 25px 60px rgba(0,0,0,.18)", overflow: "hidden",
+          boxShadow: "0 25px 60px rgba(0,0,0,.18)",
+          overflow: "hidden",
         }}
       >
         {/* 헤더 */}
@@ -494,62 +614,62 @@ function TaskModal({
               <span className="badge" style={{ background: cs.bg, color: cs.fg, borderColor: cs.border }}>{catLabel}</span>
               <span className="badge" style={{ marginLeft: 6 }}>{stLabel}</span>
             </div>
-            <h2 style={{ margin: 0, fontSize: "1.08rem", fontWeight: 700 }}>{task.title}</h2>
+            <h2 style={{ margin: 0, fontSize: "1.1rem" }}>{task.title}</h2>
           </div>
-          <button type="button" onClick={onClose} style={{ background: "none", border: "none", fontSize: "1.5rem", cursor: "pointer", color: "#94a3b8", lineHeight: 1 }}>×</button>
+          <button type="button" onClick={onClose} style={{ background: "none", border: "none", fontSize: "1.4rem", cursor: "pointer", color: "#94a3b8", padding: "4px 8px" }}>×</button>
         </div>
 
         {/* ── 2단 본문 ── */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", flex: 1, minHeight: 0 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", flex: 1, minHeight: 0, overflow: "hidden" }}>
 
           {/* 왼쪽: 업무 정보 */}
-          <div style={{ padding: "16px 22px", borderRight: "1px solid #e5e7eb", overflowY: "auto", fontSize: "0.82rem", lineHeight: 1.5 }}>
-            <div style={sectionTitle}>기본 정보</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px 16px" }}>
-              <div><div style={fieldLabel}>기간</div><div style={fieldValue}>{fmtDate(task.startDate)} ~ {fmtDate(task.endDate)}</div></div>
-              <div><div style={fieldLabel}>관계처</div><div style={fieldValue}>{task.partner || "-"}</div></div>
-              <div><div style={fieldLabel}>지역</div><div style={fieldValue}>{task.region || "-"}</div></div>
-              <div><div style={fieldLabel}>구분</div><div style={fieldValue}>{catLabel}</div></div>
+          <div style={{ padding: "18px 22px", borderRight: "1px solid #e5e7eb", overflowY: "auto", fontSize: "0.85rem", lineHeight: 1.5 }}>
+            <div style={{ fontSize: "0.76rem", fontWeight: 700, color: "#64748b", marginBottom: 10, paddingBottom: 6, borderBottom: "2px solid #e2e8f0", letterSpacing: "0.04em" }}>📋 업무 정보</div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 14px", marginBottom: 14 }}>
+              <div><span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>기간</span><div>{fmtDate(task.startDate)} ~ {fmtDate(task.endDate)}</div></div>
+              <div><span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>관계처</span><div>{task.partner || "-"}</div></div>
+              <div><span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>지역</span><div>{task.region || "-"}</div></div>
+              <div><span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>구분</span><div>{catLabel}</div></div>
             </div>
 
-            <div style={sectionTitle}>담당자</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px 16px" }}>
-              <div><div style={fieldLabel}>이름</div><div style={fieldValue}>{mgr.name || "-"}</div></div>
-              <div><div style={fieldLabel}>연락처</div><div style={fieldValue}><a href={`tel:${mgr.phone}`}>{mgr.phone || "-"}</a></div></div>
+            <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#3b82f6", margin: "12px 0 6px", paddingBottom: 4, borderBottom: "1px solid #dbeafe" }}>담당자</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 14px", marginBottom: 10 }}>
+              <div><span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>이름</span><div>{mgr.name || "-"}</div></div>
+              <div><span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>연락처</span><div><a href={`tel:${mgr.phone}`}>{mgr.phone || "-"}</a></div></div>
             </div>
-            <div style={{ marginTop: 6 }}><div style={fieldLabel}>이메일</div><div style={fieldValue}><a href={`mailto:${mgr.email}`}>{mgr.email || "-"}</a></div></div>
+            <div style={{ marginBottom: 10 }}><span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>이메일</span><div><a href={`mailto:${mgr.email}`}>{mgr.email || "-"}</a></div></div>
 
-            <div style={sectionTitle}>수행</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px 16px" }}>
-              <div><div style={fieldLabel}>부서</div><div style={fieldValue}>{tm.dept || "-"}</div></div>
+            <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#3b82f6", margin: "12px 0 6px", paddingBottom: 4, borderBottom: "1px solid #dbeafe" }}>수행</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 14px", marginBottom: 14 }}>
+              <div><span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>부서</span><div>{tm.dept || "-"}</div></div>
               <div>
-                <div style={fieldLabel}>담당자</div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                  {(tm.members || []).map((m, i) => (
-                    <span key={i} className="team-chip">{m}</span>
-                  ))}
-                </div>
+                <span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>담당자</span>
+                <div>{(tm.members || []).map((m, i) => (<span key={i} className="team-chip" style={{ marginRight: 4 }}>{m}</span>))}</div>
               </div>
             </div>
 
-            <div style={sectionTitle}>진척률</div>
-            <div className="progress-bar-bg" style={{ marginBottom: 4 }}>
-              <div className="progress-bar-fill" style={{ width: `${task.progress || 0}%`, background: cs.fg }} />
-            </div>
-            <div style={{ fontSize: "0.78rem", fontWeight: 600, marginBottom: 8 }}>{task.progress || 0}%</div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <input type="number" min={0} max={100} value={progressDraft} onChange={(e) => setProgressDraft(e.target.value)} style={{ width: 90, fontSize: "0.82rem", padding: "4px 8px" }} />
-              <button type="button" className="btn" onClick={saveProgress} disabled={busy} style={{ fontSize: "0.78rem", padding: "4px 10px" }}>진척률 저장</button>
+            <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#3b82f6", margin: "12px 0 6px", paddingBottom: 4, borderBottom: "1px solid #dbeafe" }}>프로젝트 코드 / 진척률</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 14px" }}>
+              <div><span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>프로젝트 코드</span><div style={{ fontWeight: 600 }}>{task.projectCode || "-"}</div></div>
+              <div>
+                <span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>진척률</span>
+                <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 2 }}>
+                  <input type="number" min={0} max={100} value={progressDraft} onChange={(e) => setProgressDraft(e.target.value)} style={{ width: 70, fontSize: "0.85rem", padding: "4px 8px" }} />
+                  <span>%</span>
+                  <button type="button" className="btn" onClick={saveProgress} disabled={busy} style={{ fontSize: "0.75rem", padding: "3px 10px" }}>저장</button>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* 오른쪽: 이력 */}
-          <div style={{ background: "#fafbfc", display: "flex", flexDirection: "column", padding: "16px 22px", overflow: "hidden" }}>
-            <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#64748b", marginBottom: 10, paddingBottom: 7, borderBottom: "2px solid #e2e8f0", letterSpacing: "0.04em", flexShrink: 0 }}>
-              📝 이력 ({logs.length})
+          {/* 오른쪽: 이력 — 목록만 스크롤 */}
+          <div style={{ background: "#fafbfc", display: "flex", flexDirection: "column", padding: "18px 22px", overflow: "hidden" }}>
+            <div style={{ fontSize: "0.76rem", fontWeight: 700, color: "#64748b", marginBottom: 10, paddingBottom: 6, borderBottom: "2px solid #e2e8f0", letterSpacing: "0.04em", flexShrink: 0 }}>
+              📝 이력 <span style={{ fontWeight: 400, color: "#94a3b8", fontSize: "0.7rem", marginLeft: 6 }}>{logs.length}건</span>
             </div>
 
-            {/* 이력 목록 — 스크롤 영역 */}
+            {/* 이력 목록 — 여기만 스크롤 */}
             <div style={{ flex: 1, overflowY: "auto", minHeight: 0, paddingRight: 4 }}>
               {logs.length === 0 && (
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "32px 16px", color: "#94a3b8", fontSize: "0.8rem", textAlign: "center" }}>
@@ -559,13 +679,13 @@ function TaskModal({
               )}
               {logs.map((log, i) =>
                 editingLog === log.id ? (
-                  <div key={log.id} style={{ padding: "9px 11px", background: "#fff", borderRadius: 7, border: "1px solid #0ea5e9", marginBottom: 7 }}>
-                    <textarea value={editDraft.content} onChange={(e) => setEditDraft((d) => ({ ...d, content: e.target.value }))} rows={2} style={{ width: "100%", fontSize: "0.8rem", marginBottom: 6 }} />
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                      <input type="date" value={editDraft.date} onChange={(e) => setEditDraft((d) => ({ ...d, date: e.target.value }))} style={{ fontSize: "0.78rem" }} />
-                      <input placeholder="작성자" value={editDraft.author} onChange={(e) => setEditDraft((d) => ({ ...d, author: e.target.value }))} style={{ fontSize: "0.78rem", width: 80 }} />
-                      <button type="button" className="btn" onClick={saveEditLog} disabled={busy} style={{ fontSize: "0.72rem", padding: "3px 8px" }}>저장</button>
-                      <button type="button" className="btn" onClick={() => setEditingLog(null)} disabled={busy} style={{ fontSize: "0.72rem", padding: "3px 8px" }}>취소</button>
+                  <div key={log.id} style={{ padding: "10px 11px", background: "#fff", borderRadius: 7, border: "1px solid #93c5fd", marginBottom: 7 }}>
+                    <textarea value={editDraft.content} onChange={(e) => setEditDraft((d) => ({ ...d, content: e.target.value }))} rows={2} style={{ width: "100%", fontSize: "0.8rem", padding: "6px 8px", border: "1px solid #d1d5db", borderRadius: 5, resize: "vertical", fontFamily: "inherit" }} />
+                    <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      <input type="date" value={editDraft.date} onChange={(e) => setEditDraft((d) => ({ ...d, date: e.target.value }))} style={{ fontSize: "0.78rem", padding: "3px 6px" }} />
+                      <input placeholder="작성자" value={editDraft.author} onChange={(e) => setEditDraft((d) => ({ ...d, author: e.target.value }))} style={{ fontSize: "0.78rem", padding: "3px 6px", width: 80 }} />
+                      <button type="button" className="btn" onClick={saveEditLog} disabled={busy} style={{ fontSize: "0.73rem", padding: "3px 10px" }}>저장</button>
+                      <button type="button" className="btn" onClick={() => setEditingLog(null)} disabled={busy} style={{ fontSize: "0.73rem", padding: "3px 10px" }}>취소</button>
                     </div>
                   </div>
                 ) : (
@@ -574,10 +694,12 @@ function TaskModal({
                       <span style={{ fontWeight: 600, color: "#1e293b", fontSize: "0.75rem" }}>{log.author}</span>
                       <span style={{ fontSize: "0.7rem", color: "#94a3b8" }}>{fmtDate(log.date)}</span>
                     </div>
-                    <div style={{ color: "#334155", marginBottom: 4 }}>{log.content}</div>
-                    <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                      <button type="button" onClick={() => startEditLog(log)} style={{ border: "none", background: "none", color: "#0ea5e9", fontSize: "0.7rem", cursor: "pointer", fontWeight: 600 }}>수정</button>
-                      <button type="button" onClick={() => deleteLog(log.id)} style={{ border: "none", background: "none", color: "#ef4444", fontSize: "0.7rem", cursor: "pointer", fontWeight: 600 }}>삭제</button>
+                    <div style={{ color: "#334155" }}>
+                      {log.content}
+                      <span style={{ float: "right" }}>
+                        <button type="button" onClick={() => startEditLog(log)} style={{ border: "none", background: "none", color: "#3b82f6", fontSize: "0.7rem", cursor: "pointer", padding: "2px 5px" }}>수정</button>
+                        <button type="button" onClick={() => deleteLog(log.id)} style={{ border: "none", background: "none", color: "#ef4444", fontSize: "0.7rem", cursor: "pointer", padding: "2px 5px" }}>삭제</button>
+                      </span>
                     </div>
                   </div>
                 )
@@ -595,7 +717,7 @@ function TaskModal({
               />
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6, paddingTop: 6, borderTop: "1px solid #f1f5f9" }}>
                 <span style={{ fontSize: "0.72rem", color: "#94a3b8" }}>작성자: <strong>{currentUser?.name ?? "-"}</strong></span>
-                <button type="button" onClick={handleAddLog} disabled={busy} style={{ padding: "4px 12px", border: "none", borderRadius: 5, background: "#0ea5e9", color: "#fff", fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}>+ 등록</button>
+                <button type="button" onClick={handleAddLog} disabled={busy} style={{ padding: "4px 12px", border: "none", borderRadius: 5, background: "#3b82f6", color: "#fff", fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}>+ 등록</button>
               </div>
             </div>
           </div>
@@ -741,18 +863,20 @@ export default function App() {
 
   const handleAddSave = async (body) => {
     try {
-      const pendingLogs = body._pendingLogs || [];
+      const logs = body._pendingLogs || [];
       delete body._pendingLogs;
       const created = await tasksApi.create(body);
-      for (const log of pendingLogs) {
-        await tasksApi.addLog(created.id, { content: log.content, author: log.author, date: log.date });
+      /* 새 이력이 있으면 순차 추가 */
+      for (const log of logs) {
+        await tasksApi.addLog(created.id, {
+          content: log.content,
+          author: log.author,
+          date: log.date,
+        });
       }
       await loadTasks();
       setShowAddModal(false);
-      // 로그 포함된 최신 task 조회
-      const list = await tasksApi.list();
-      const fresh = list.find((t) => t.id === created.id);
-      setSelectedTask(fresh || created);
+      setSelectedTask(created);
     } catch (e) {
       alert(e.message);
     }
@@ -761,17 +885,19 @@ export default function App() {
   const handleEditSave = async (body) => {
     if (!editTask) return;
     try {
-      const pendingLogs = body._pendingLogs || [];
+      const logs = body._pendingLogs || [];
       delete body._pendingLogs;
       const updated = await tasksApi.update(editTask.id, body);
-      for (const log of pendingLogs) {
-        await tasksApi.addLog(editTask.id, { content: log.content, author: log.author, date: log.date });
+      for (const log of logs) {
+        await tasksApi.addLog(editTask.id, {
+          content: log.content,
+          author: log.author,
+          date: log.date,
+        });
       }
       await loadTasks();
       setEditTask(null);
-      const list = await tasksApi.list();
-      const fresh = list.find((t) => t.id === editTask.id);
-      setSelectedTask(fresh || updated);
+      setSelectedTask(updated);
     } catch (e) {
       alert(e.message);
     }
@@ -988,7 +1114,7 @@ export default function App() {
       <div className="app">
         <div className="header">
           <div>
-            <h1>{calendarOnly ? "달력" : "수행관리"}</h1>
+            <h1>{calendarOnly ? "달력" : "CUREON 수행관리"}</h1>
             <div className="header-sub">
               {calendarOnly ? "새 창에서 연 달력 화면입니다." : "일정 · 업무 · 이력"}
             </div>
@@ -1030,6 +1156,14 @@ export default function App() {
             </button>
           </div>
           <div className="nav-actions">
+            <button
+              type="button"
+              className="today-btn"
+              onClick={() => setShowAddModal(true)}
+              style={{ background: "#2563eb", color: "#fff", fontWeight: 600 }}
+            >
+              + 새 업무
+            </button>
             {!calendarOnly && (
               <button type="button" className="today-btn" onClick={openCalendarWindow}>
                 달력 새 창
@@ -1076,9 +1210,6 @@ export default function App() {
         {view === "month" && <MonthView />}
         {view === "day" && <DayView />}
 
-        <button type="button" className="fab" onClick={() => setShowAddModal(true)} title="새 업무">
-          +
-        </button>
       </div>
 
       {selectedTask && (
