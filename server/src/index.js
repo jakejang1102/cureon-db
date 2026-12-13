@@ -110,7 +110,7 @@ function emailWrap(title, bodyHtml, accentColor = "#1d4ed8") {
         </td></tr>
         <!-- Footer -->
         <tr><td style="padding:16px 32px;border-top:1px solid #e2e8f0;">
-          <p style="margin:0;color:#94a3b8;font-size:12px;text-align:center;">CUREON 수행관리</p>
+          <p style="margin:0;color:#94a3b8;font-size:12px;text-align:center;">CUREON 사업관리</p>
         </td></tr>
       </table>
     </td></tr>
@@ -134,7 +134,7 @@ async function notifyAllUsers(subject, htmlBody, excludeEmail) {
       .filter((e) => e && e !== excludeEmail);
     if (recipients.length === 0) return;
     await resend.emails.send({
-      from: "CUREON 수행관리 <noreply@noti.cureon.co.kr>",
+      from: "CUREON 사업관리 <noreply@noti.cureon.co.kr>",
       to: recipients,
       subject,
       html: htmlBody,
