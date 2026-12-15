@@ -863,17 +863,10 @@ export default function App() {
 
   const handleAddSave = async (body) => {
     try {
-      const logs = body._pendingLogs || [];
+      /* 새 이력은 업무와 함께 서버로 보내서, 알림 메일에 이력이 포함되도록 함 */
+      body.logs = (body._pendingLogs || []).map((l) => ({ content: l.content, author: l.author, date: l.date }));
       delete body._pendingLogs;
       const created = await tasksApi.create(body);
-      /* 새 이력이 있으면 순차 추가 */
-      for (const log of logs) {
-        await tasksApi.addLog(created.id, {
-          content: log.content,
-          author: log.author,
-          date: log.date,
-        });
-      }
       await loadTasks();
       setShowAddModal(false);
       setSelectedTask(created);
@@ -885,16 +878,10 @@ export default function App() {
   const handleEditSave = async (body) => {
     if (!editTask) return;
     try {
-      const logs = body._pendingLogs || [];
+      /* 새 이력은 업무와 함께 서버로 보내서, 알림 메일에 이력이 포함되도록 함 */
+      body.logs = (body._pendingLogs || []).map((l) => ({ content: l.content, author: l.author, date: l.date }));
       delete body._pendingLogs;
       const updated = await tasksApi.update(editTask.id, body);
-      for (const log of logs) {
-        await tasksApi.addLog(editTask.id, {
-          content: log.content,
-          author: log.author,
-          date: log.date,
-        });
-      }
       await loadTasks();
       setEditTask(null);
       setSelectedTask(updated);
