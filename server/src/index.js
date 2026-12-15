@@ -125,6 +125,46 @@ function infoRow(label, value) {
   </tr>`;
 }
 
+// ── 이력(로그) 메일용 헬퍼 ──
+function esc(v) {
+  return String(v ?? "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/\n/g, "<br>");
+}
+
+function logsTableHtml(logs, heading = "이력") {
+  if (!logs || logs.length === 0) return "";
+  const rows = logs
+    .map((l) => `<tr>
+      <td style="padding:10px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:12px;width:110px;vertical-align:top;">${esc(l.date)}<br>${esc(l.author)}</td>
+      <td style="padding:10px 14px;border-bottom:1px solid #e2e8f0;color:#1e293b;font-size:14px;line-height:1.5;">${esc(l.content)}</td>
+    </tr>`)
+    .join("");
+  return `
+    <p style="margin:22px 0 8px;color:#475569;font-size:13px;font-weight:700;">📝 ${heading} (${logs.length}건)</p>
+    <table style="width:100%;border-collapse:collapse;border-radius:8px;overflow:hidden;">${rows}</table>`;
+}
+
+// 업무 저장 시 함께 넘어온 이력을 저장하고 저장된 이력을 돌려줌
+async function createLogsFromBody(taskId, logs) {
+  if (!Array.isArray(logs)) return [];
+  const created = [];
+  for (const l of logs) {
+    if (!l || !String(l.content || "").trim()) continue;
+    created.push(
+      await prisma.taskLog.create({
+        data: {
+          taskId,
+          content: String(l.content).trim(),
+          author: String(l.author || "-"),
+          date: String(l.date || new Date().toISOString().slice(0, 10)),
+        },
+      })
+    );
+  }
+  return created;
+}
+
 async function notifyAllUsers(subject, htmlBody, excludeEmail) {
   if (!resend) return;
   try {
@@ -144,7 +184,7 @@ async function notifyAllUsers(subject, htmlBody, excludeEmail) {
   }
 }
 
-function buildChangeHtml(taskTitle, changes, userName) {
+function buildChangeHtml(taskTitle, changes, userName, newLogs = []) {
   const rows = changes
     .map((c) => {
       const label = FIELD_LABELS[c.field] || c.field;
@@ -169,14 +209,15 @@ function buildChangeHtml(taskTitle, changes, userName) {
     <p style="margin:0 0 20px;color:#374151;font-size:15px;line-height:1.6;">
       <strong style="color:#111827;">${userName}</strong>님이 <strong style="color:#1d4ed8;">${taskTitle}</strong> 업무를 수정했습니다.
     </p>
-    <table style="width:100%;border-collapse:collapse;border-radius:8px;overflow:hidden;">
+    ${changes.length ? `<table style="width:100%;border-collapse:collapse;border-radius:8px;overflow:hidden;">
       <tr style="background:#e2e8f0;">
         <td style="padding:8px 14px;font-size:12px;font-weight:700;color:#475569;">항목</td>
         <td style="padding:8px 14px;font-size:12px;font-weight:700;color:#475569;">변경 전</td>
         <td style="padding:8px 14px;font-size:12px;font-weight:700;color:#475569;">변경 후</td>
       </tr>
       ${rows}
-    </table>`, "#1d4ed8");
+    </table>` : ""}
+    ${logsTableHtml(newLogs, "추가된 이력")}`, "#1d4ed8");
 }
 
 function authMiddleware(req, res, next) {
@@ -379,6 +420,10 @@ app.post("/api/tasks", authMiddleware, async (req, res) => {
     },
   });
 
+  // ── 함께 입력한 이력 저장 (메일 발송 전에) ──
+  const newLogs = await createLogsFromBody(row.id, b.logs);
+  row.logs = newLogs;
+
   // ── 이메일 알림: 새 업무 생성 ──
   notifyAllUsers(
     `[새 업무] ${row.title}`,
@@ -392,7 +437,8 @@ app.post("/api/tasks", authMiddleware, async (req, res) => {
         ${infoRow("기간", row.startDate + " ~ " + row.endDate)}
         ${infoRow("지역", row.region || "-")}
         ${infoRow("상태", STATUS_LABELS[row.status] || row.status)}
-      </table>`, "#059669"),
+      </table>
+      ${logsTableHtml(newLogs)}`, "#059669"),
     req.user.email
   );
 
@@ -445,6 +491,9 @@ app.put("/api/tasks/:id", authMiddleware, async (req, res) => {
   const userName = await getUserName(req);
   const changes = await recordChanges(req.params.id, existing, updateData, userName);
 
+  // ── 함께 입력한 이력 저장 (메일 발송 전에) ──
+  const newLogs = await createLogsFromBody(req.params.id, b.logs);
+
   const row = await prisma.task.update({
     where: { id: req.params.id },
     data: updateData,
@@ -452,10 +501,10 @@ app.put("/api/tasks/:id", authMiddleware, async (req, res) => {
   });
 
   // ── 이메일 알림: 업무 수정 ──
-  if (changes.length > 0) {
+  if (changes.length > 0 || newLogs.length > 0) {
     notifyAllUsers(
-      `[업무 수정] ${row.title}`,
-      buildChangeHtml(row.title, changes, userName),
+      `[${changes.length > 0 ? "업무 수정" : "이력 추가"}] ${row.title}`,
+      buildChangeHtml(row.title, changes, userName, newLogs),
       req.user.email
     );
   }
@@ -578,6 +627,17 @@ app.post("/api/tasks/:id/logs", authMiddleware, async (req, res) => {
       date: String(b.date || new Date().toISOString().slice(0, 10)),
     },
   });
+  // ── 이메일 알림: 이력 추가 ──
+  const userName = await getUserName(req);
+  notifyAllUsers(
+    `[이력 추가] ${task.title}`,
+    emailWrap("이력 추가", `
+      <p style="margin:0;color:#374151;font-size:15px;line-height:1.6;">
+        <strong style="color:#111827;">${esc(userName)}</strong>님이 <strong style="color:#1d4ed8;">${esc(task.title)}</strong> 업무에 이력을 추가했습니다.
+      </p>
+      ${logsTableHtml([log])}`, "#1d4ed8"),
+    req.user.email
+  );
   res.status(201).json({
     id: log.id,
     content: log.content,
@@ -602,6 +662,21 @@ app.put("/api/tasks/:taskId/logs/:logId", authMiddleware, async (req, res) => {
       ...(b.date != null && { date: String(b.date) }),
     },
   });
+  // ── 이메일 알림: 이력 수정 ──
+  if (log.content !== updated.content || log.date !== updated.date || log.author !== updated.author) {
+    const task = await prisma.task.findUnique({ where: { id: req.params.taskId } });
+    const userName = await getUserName(req);
+    notifyAllUsers(
+      `[이력 수정] ${task?.title || ""}`,
+      emailWrap("이력 수정", `
+        <p style="margin:0;color:#374151;font-size:15px;line-height:1.6;">
+          <strong style="color:#111827;">${esc(userName)}</strong>님이 <strong style="color:#1d4ed8;">${esc(task?.title)}</strong> 업무의 이력을 수정했습니다.
+        </p>
+        ${logsTableHtml([log], "변경 전")}
+        ${logsTableHtml([updated], "변경 후")}`, "#1d4ed8"),
+      req.user.email
+    );
+  }
   res.json({
     id: updated.id,
     content: updated.content,
@@ -618,6 +693,18 @@ app.delete("/api/tasks/:taskId/logs/:logId", authMiddleware, async (req, res) =>
   });
   if (!log) return res.status(404).json({ error: "이력을 찾을 수 없습니다." });
   await prisma.taskLog.delete({ where: { id: logId } });
+  // ── 이메일 알림: 이력 삭제 ──
+  const task = await prisma.task.findUnique({ where: { id: req.params.taskId } });
+  const userName = await getUserName(req);
+  notifyAllUsers(
+    `[이력 삭제] ${task?.title || ""}`,
+    emailWrap("이력 삭제", `
+      <p style="margin:0;color:#374151;font-size:15px;line-height:1.6;">
+        <strong style="color:#111827;">${esc(userName)}</strong>님이 <strong style="color:#1d4ed8;">${esc(task?.title)}</strong> 업무의 이력을 삭제했습니다.
+      </p>
+      ${logsTableHtml([log], "삭제된 이력")}`, "#dc2626"),
+    req.user.email
+  );
   res.status(204).send();
 });
 
