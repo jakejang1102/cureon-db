@@ -205,9 +205,10 @@ function buildChangeHtml(taskTitle, changes, userName, newLogs = []) {
       </tr>`;
     })
     .join("");
-  return emailWrap("업무 수정", `
+  const onlyLogs = changes.length === 0;
+  return emailWrap(onlyLogs ? "이력 추가" : "업무 수정", `
     <p style="margin:0 0 20px;color:#374151;font-size:15px;line-height:1.6;">
-      <strong style="color:#111827;">${userName}</strong>님이 <strong style="color:#1d4ed8;">${taskTitle}</strong> 업무를 수정했습니다.
+      <strong style="color:#111827;">${userName}</strong>님이 <strong style="color:#1d4ed8;">${taskTitle}</strong> ${onlyLogs ? "업무에 이력을 추가했습니다." : "업무를 수정했습니다."}
     </p>
     ${changes.length ? `<table style="width:100%;border-collapse:collapse;border-radius:8px;overflow:hidden;">
       <tr style="background:#e2e8f0;">
