@@ -32,6 +32,15 @@ const STATUS_MAP = {
   completed: "완료",
 };
 
+/* 회의는 상태 대신 회의 시간을 표시 */
+const isMeetingCat = (c) => c === "meeting" || c === "plan";
+const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
+const MINUTES = ["00", "30"];
+const statusText = (t) =>
+  isMeetingCat(t.category)
+    ? (t.meetingTime ? `🕐 ${t.meetingTime}` : "🕐 시간 미정")
+    : (STATUS_MAP[t.status] || t.status || "-");
+
 const getDaysInMonth = (y, m) => new Date(y, m + 1, 0).getDate();
 const getFirstDayOfMonth = (y, m) => new Date(y, m, 1).getDay();
 const pad = (n) => String(n).padStart(2, "0");
@@ -209,7 +218,7 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
       return {
         title: "", projectCode: "", category: "sales",
         startDate: selectedDate, endDate: selectedDate,
-        partner: "", region: "", status: "not_started", progress: 0,
+        partner: "", region: "", status: "not_started", progress: 0, meetingTime: "",
         managerName: "", managerPhone: "", managerEmail: "",
         teamDept: "", teamMembers: "",
       };
@@ -225,6 +234,7 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
       partner: initial.partner || "",
       region: initial.region || "",
       status: initial.status || "not_started",
+      meetingTime: initial.meetingTime || "",
       progress: initial.progress ?? 0,
       managerName: m.name && m.name !== "-" ? m.name : "",
       managerPhone: m.phone && m.phone !== "-" ? m.phone : "",
@@ -268,6 +278,7 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
       partner: form.partner,
       region: form.region,
       status: form.status,
+      meetingTime: isMeetingCat(form.category) ? (form.meetingTime || "09:00") : "",
       progress: Number(form.progress) || 0,
       manager: {
         name: form.managerName || "-",
@@ -280,7 +291,7 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
           ? form.teamMembers.split(",").map((s) => s.trim()).filter(Boolean)
           : [],
       },
-      _pendingLogs: pendingLogs.filter((l) => l.id.startsWith("tmp-")),
+      _pendingLogs: pendingLogs.filter((l) => String(l.id).startsWith("tmp-")),
     };
     onSave(body);
   };
@@ -339,14 +350,36 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
                   ))}
                 </select>
               </div>
-              <div className="form-row" style={S.row}>
-                <label style={S.label}>상태</label>
-                <select value={form.status} onChange={(e) => upd("status", e.target.value)} style={S.input}>
-                  {Object.entries(STATUS_MAP).map(([k, v]) => (
-                    <option key={k} value={k}>{v}</option>
-                  ))}
-                </select>
-              </div>
+              {isMeetingCat(form.category) ? (
+                <div className="form-row" style={S.row}>
+                  <label style={S.label}>회의 시간 (24시간)</label>
+                  <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <select
+                      value={(form.meetingTime || "09:00").slice(0, 2)}
+                      onChange={(e) => upd("meetingTime", `${e.target.value}:${(form.meetingTime || "09:00").slice(3, 5)}`)}
+                      style={{ ...S.input, flex: 1 }}
+                    >
+                      {HOURS.map((h) => <option key={h} value={h}>{h}시</option>)}
+                    </select>
+                    <select
+                      value={(form.meetingTime || "09:00").slice(3, 5)}
+                      onChange={(e) => upd("meetingTime", `${(form.meetingTime || "09:00").slice(0, 2)}:${e.target.value}`)}
+                      style={{ ...S.input, flex: 1 }}
+                    >
+                      {MINUTES.map((m) => <option key={m} value={m}>{m}분</option>)}
+                    </select>
+                  </div>
+                </div>
+              ) : (
+                <div className="form-row" style={S.row}>
+                  <label style={S.label}>상태</label>
+                  <select value={form.status} onChange={(e) => upd("status", e.target.value)} style={S.input}>
+                    {Object.entries(STATUS_MAP).map(([k, v]) => (
+                      <option key={k} value={k}>{v}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="form-row" style={S.row}>
                 <label style={S.label}>시작일</label>
                 <input type="date" value={form.startDate} onChange={(e) => upd("startDate", e.target.value)} style={S.input} />
@@ -423,7 +456,7 @@ function TaskFormModal({ title, initial, selectedDate, currentUser, onClose, onS
                   </div>
                   <div style={{ color: "#334155" }}>
                     {log.content}
-                    {log.id.startsWith("tmp-") && (
+                    {String(log.id).startsWith("tmp-") && (
                       <button
                         type="button"
                         onClick={() => removeLog(log.id)}
@@ -499,7 +532,7 @@ function TaskModal({
 
   const cs = catStyle(task.category);
   const catLabel = cs.label;
-  const stLabel = STATUS_MAP[task.status] || task.status || "-";
+  const stLabel = statusText(task);
   const mgr = task.manager || {};
   const tm = task.team || {};
   const logs = task.logs || [];
@@ -1035,7 +1068,7 @@ export default function App() {
                         setSelectedTask(t);
                       }}
                     >
-                      <span className="cal-task-title">{t.title}</span>
+                      <span className="cal-task-title">{isMeetingCat(t.category) && t.meetingTime ? `${t.meetingTime} ` : ""}{t.title}</span>
                       <HistoryBadge histories={tHistory} />
                     </div>
                   );
@@ -1059,7 +1092,7 @@ export default function App() {
         {dayTasks.map((t) => {
           const cs = catStyle(t.category);
           const catLabel = cs.label;
-          const stLabel = STATUS_MAP[t.status] || t.status;
+          const stLabel = statusText(t);
           const mgr = t.manager || {};
           return (
             <div
