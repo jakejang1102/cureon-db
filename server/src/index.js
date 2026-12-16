@@ -41,6 +41,7 @@ const FIELD_LABELS = {
   managerEmail: "담당자 이메일",
   teamDept: "부서",
   teamMembers: "담당자 목록",
+  meetingTime: "회의 시간",
 };
 
 // ── 신규: 변경 감지 + 이력 저장 함수 ──
@@ -257,6 +258,7 @@ function taskToClient(t) {
     id: t.id,
     title: t.title,
     projectCode: t.projectCode || "",
+    meetingTime: t.meetingTime || "",
     category: t.category,
     startDate: t.startDate,
     endDate: t.endDate,
@@ -342,15 +344,25 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
 // TASKS
 // ────────────────────────────────
 
+// 회의 시간: "HH:MM" (00~23시, 00/30분)만 허용, 그 외는 빈값
+function cleanMeetingTime(v) {
+  const m = /^([01]\d|2[0-3]):(00|30)$/.exec(String(v ?? "").trim());
+  return m ? `${m[1]}:${m[2]}` : "";
+}
+const isMeetingCat = (c) => c === "meeting" || c === "plan";
+
 // projectCode는 Prisma 스키마 외 필드 → raw SQL로 보충
 async function attachProjectCodes(tasks) {
   if (!tasks.length) return tasks;
   const ids = tasks.map((t) => t.id);
   const codes = await prisma.$queryRawUnsafe(
-    `SELECT "id", "projectCode" FROM "Task" WHERE "id" = ANY($1::text[])`, ids
+    `SELECT "id", "projectCode", "meetingTime" FROM "Task" WHERE "id" = ANY($1::text[])`, ids
   );
-  const map = Object.fromEntries(codes.map((r) => [r.id, r.projectCode || ""]));
-  for (const t of tasks) t.projectCode = map[t.id] || "";
+  const map = Object.fromEntries(codes.map((r) => [r.id, r]));
+  for (const t of tasks) {
+    t.projectCode = map[t.id]?.projectCode || "";
+    t.meetingTime = map[t.id]?.meetingTime || "";
+  }
   return tasks;
 }
 
@@ -407,6 +419,11 @@ app.post("/api/tasks", authMiddleware, async (req, res) => {
     await prisma.$executeRawUnsafe(`UPDATE "Task" SET "projectCode" = $1 WHERE "id" = $2`, String(b.projectCode), row.id);
     row.projectCode = String(b.projectCode);
   }
+  // meetingTime도 Prisma 스키마 외 필드 → raw SQL로 저장
+  row.meetingTime = cleanMeetingTime(b.meetingTime);
+  if (row.meetingTime) {
+    await prisma.$executeRawUnsafe(`UPDATE "Task" SET "meetingTime" = $1 WHERE "id" = $2`, row.meetingTime, row.id);
+  }
 
   // ── 신규: 생성 이력 기록 ──
   const userName = await getUserName(req);
@@ -437,7 +454,9 @@ app.post("/api/tasks", authMiddleware, async (req, res) => {
         ${infoRow("구분", CATEGORY_LABELS[row.category] || row.category)}
         ${infoRow("기간", row.startDate + " ~ " + row.endDate)}
         ${infoRow("지역", row.region || "-")}
-        ${infoRow("상태", STATUS_LABELS[row.status] || row.status)}
+        ${isMeetingCat(row.category)
+          ? infoRow("회의 시간", row.meetingTime || "미정")
+          : infoRow("상태", STATUS_LABELS[row.status] || row.status)}
       </table>
       ${logsTableHtml(newLogs)}`, "#059669"),
     req.user.email
@@ -492,6 +511,19 @@ app.put("/api/tasks/:id", authMiddleware, async (req, res) => {
   const userName = await getUserName(req);
   const changes = await recordChanges(req.params.id, existing, updateData, userName);
 
+  // ── 회의 시간 (raw SQL 필드) 저장 + 변경 이력 ──
+  if (b.meetingTime != null) {
+    const [old] = await prisma.$queryRawUnsafe(`SELECT "meetingTime" FROM "Task" WHERE "id" = $1`, req.params.id);
+    const ov = old?.meetingTime || "";
+    const nv = cleanMeetingTime(b.meetingTime);
+    if (ov !== nv) {
+      await prisma.$executeRawUnsafe(`UPDATE "Task" SET "meetingTime" = $1 WHERE "id" = $2`, nv, req.params.id);
+      const ch = { taskId: req.params.id, action: "update", field: "meetingTime", oldValue: ov, newValue: nv, userName };
+      await prisma.taskHistory.create({ data: ch });
+      changes.push(ch);
+    }
+  }
+
   // ── 함께 입력한 이력 저장 (메일 발송 전에) ──
   const newLogs = await createLogsFromBody(req.params.id, b.logs);
 
@@ -500,6 +532,8 @@ app.put("/api/tasks/:id", authMiddleware, async (req, res) => {
     data: updateData,
     include: { logs: { orderBy: { id: "asc" } } },
   });
+
+  await attachProjectCodes([row]);
 
   // ── 이메일 알림: 업무 수정 ──
   if (changes.length > 0 || newLogs.length > 0) {
